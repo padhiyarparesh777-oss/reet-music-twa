@@ -7,7 +7,9 @@ All the music features live in the PWA hosted at:
 
 - Package: `com.reetmusic.app`
 - Version: `1.1.0` (`versionCode 2`)
-- Launcher: `com.google.androidbrowserhelper.trusted.LauncherActivity` (Android Browser Helper)
+- Min Android: 7.0 (API 24) · compileSdk 36 · targetSdk 34
+- Build: AGP 8.9.3 · Gradle 8.11.1 · JDK 17
+- Launcher: `com.google.androidbrowserhelper.trusted.LauncherActivity` (Android Browser Helper 2.8.0)
 - Display: sticky immersive (edge-to-edge water scene), portrait
 - Fallback: Custom Tab on the default browser if a TWA-capable browser is unavailable
 - Offline: the PWA service worker (`reet-v1.1.0`) caches the shell, so after the first launch the app opens offline; imported songs/photos live in on-device storage (IndexedDB).
@@ -18,6 +20,12 @@ All the music features live in the PWA hosted at:
 package with the release signing certificate's SHA-256 fingerprint. Without a
 matching entry Chrome would show the page in a Custom Tab instead of a
 full-screen Trusted Web Activity.
+
+## Download
+
+- Release page: **https://github.com/padhiyarparesh777-oss/reet-music-twa/releases/tag/v1.1.0**
+- Direct APK: **https://github.com/padhiyarparesh777-oss/reet-music-twa/releases/download/v1.1.0/ReetMusic-v1.1.0.apk**
+- SHA-256 of the APK: `73c3efdc408ef1934e5652aaf6e473ac2095d8fdd2359f19a8a268fa4a0150b6`
 
 ## Building
 
