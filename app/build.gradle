@@ -12,7 +12,7 @@ def keyPasswordEnv = System.getenv("REET_KEY_PASSWORD")
 
 android {
     namespace "com.reetmusic.app"
-    compileSdk 34
+    compileSdk 36
 
     defaultConfig {
         applicationId "com.reetmusic.app"
@@ -60,5 +60,5 @@ android {
 
 dependencies {
     // Provides com.google.androidbrowserhelper.trusted.LauncherActivity (Trusted Web Activity host).
-    implementation "com.google.androidbrowserhelper:androidbrowserhelper:2.6.2"
+    implementation "com.google.androidbrowserhelper:androidbrowserhelper:2.8.0"
 }
