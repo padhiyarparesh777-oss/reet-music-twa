@@ -1,0 +1,64 @@
+plugins {
+    id "com.android.application"
+}
+
+// Release signing is supplied at build time from environment variables so no
+// keystore or password is ever committed to this repository.
+//   REET_KEYSTORE_FILE, REET_KEYSTORE_PASSWORD, REET_KEY_ALIAS, REET_KEY_PASSWORD
+def keystorePath = System.getenv("REET_KEYSTORE_FILE")
+def keystorePassword = System.getenv("REET_KEYSTORE_PASSWORD")
+def keyAliasName = System.getenv("REET_KEY_ALIAS")
+def keyPasswordEnv = System.getenv("REET_KEY_PASSWORD")
+
+android {
+    namespace "com.reetmusic.app"
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.reetmusic.app"
+        minSdk 23
+        targetSdk 34
+        versionCode 2
+        versionName "1.1.0"
+        resValue "string", "app_version_name", "\"1.1.0\""
+    }
+
+    signingConfigs {
+        release {
+            if (keystorePath && file(keystorePath).exists()) {
+                storeFile file(keystorePath)
+                storePassword keystorePassword
+                keyAlias keyAliasName
+                keyPassword keyPasswordEnv
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            shrinkResources false
+            signingConfig signingConfigs.release
+            proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
+        }
+        debug {
+            applicationIdSuffix ".debug"
+            versionNameSuffix "-debug"
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+}
+
+dependencies {
+    // Provides com.google.androidbrowserhelper.trusted.LauncherActivity (Trusted Web Activity host).
+    implementation "com.google.androidbrowserhelper:androidbrowserhelper:2.6.2"
+}
