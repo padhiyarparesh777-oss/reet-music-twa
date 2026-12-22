@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   build-apk:
-    name: Build TWA release APK
+    name: Build self-contained Reet Music APK
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -36,6 +36,27 @@ jobs:
           echo "ANDROID_HOME=$ANDROID_HOME"
           ls "$ANDROID_HOME/platforms" | tail -5
 
+      - name: Fetch bundled Reet Music PWA
+        run: |
+          rm -rf "$RUNNER_TEMP/pwa" app/src/main/assets/www
+          mkdir -p app/src/main/assets
+          for attempt in 1 2 3; do
+            if git clone --depth 1 --branch main https://github.com/padhiyarparesh777-oss/padhiyarparesh777-oss.github.io.git "$RUNNER_TEMP/pwa"; then
+              break
+            fi
+            rm -rf "$RUNNER_TEMP/pwa"
+            sleep 3
+          done
+          test -f "$RUNNER_TEMP/pwa/index.html"
+          test -f "$RUNNER_TEMP/pwa/js/app.js"
+          test -f "$RUNNER_TEMP/pwa/js/ai.js"
+          test -f "$RUNNER_TEMP/pwa/css/theme-white.css"
+          mkdir -p app/src/main/assets/www
+          cp -R "$RUNNER_TEMP/pwa/." app/src/main/assets/www/
+          rm -rf app/src/main/assets/www/.git app/src/main/assets/www/.nojekyll app/src/main/assets/www/.well-known
+          ls app/src/main/assets/www
+          du -sh app/src/main/assets/www
+
       - name: Decode release keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.REET_KEYSTORE_BASE64 }}
@@ -52,21 +73,28 @@ jobs:
           REET_KEY_PASSWORD: ${{ secrets.REET_KEY_PASSWORD }}
         run: gradle assembleRelease --no-daemon --stacktrace
 
-      - name: Verify signature and collect APK
+      - name: Verify signature, bundled assets and collect APK
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/release/app-release.apk dist/ReetMusic-v1.1.0.apk
+          cp app/build/outputs/apk/release/app-release.apk dist/ReetMusic-v1.2.0.apk
           APKSIGNER="$(ls -1 "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)"
-          "$APKSIGNER" verify --print-certs dist/ReetMusic-v1.1.0.apk | tee signing-cert.txt
-          ls -lh dist/ReetMusic-v1.1.0.apk
-          sha256sum dist/ReetMusic-v1.1.0.apk | tee apk-sha256.txt
+          "$APKSIGNER" verify --print-certs dist/ReetMusic-v1.2.0.apk | tee signing-cert.txt
+          unzip -l dist/ReetMusic-v1.2.0.apk > apk-contents.txt
+          grep -q "assets/www/index.html" apk-contents.txt
+          grep -q "assets/www/js/app.js" apk-contents.txt
+          grep -q "assets/www/js/ai.js" apk-contents.txt
+          grep -q "assets/www/css/theme-white.css" apk-contents.txt
+          grep -q "assets/www/assets/demo/demo.json" apk-contents.txt
+          grep -q "classes.dex" apk-contents.txt
+          ls -lh dist/ReetMusic-v1.2.0.apk
+          sha256sum dist/ReetMusic-v1.2.0.apk | tee apk-sha256.txt
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v7
         with:
-          name: ReetMusic-v1.1.0-apk
+          name: ReetMusic-v1.2.0-apk
           path: |
-            dist/ReetMusic-v1.1.0.apk
+            dist/ReetMusic-v1.2.0.apk
             signing-cert.txt
             apk-sha256.txt
           if-no-files-found: error
@@ -75,14 +103,20 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release delete v1.1.0 --yes --cleanup-tag || true
-          gh release create v1.1.0 dist/ReetMusic-v1.1.0.apk \
-            --title "Reet Music v1.1.0 — APK" \
-            --notes "Signed release APK of **Reet Music** (Trusted Web Activity wrapper).
+          cat > "$RUNNER_TEMP/release-notes.md" <<'NOTES'
+          Self-contained **Reet Music** Android app — v1.2.0.
 
-          - App: Reet Music — water-glass music PWA with on-device Reet AI, Drive Mode and the new White theme
-          - Web app: https://padhiyarparesh777-oss.github.io/
-          - Package: com.reetmusic.app · Version 1.1.0 (2)
-          - Install: download ReetMusic-v1.1.0.apk on your Android phone and allow installing from this source.
-          - First launch needs internet so the app shell can load and cache; after that the app is cached by the service worker.
-          - Signed with the release key whose SHA-256 is in the build log / signing-cert.txt."
+          - Fixes the v1.1.0 TWA shell closing right after launch: the app is now a native WebView shell with the **entire PWA bundled inside the APK** (no Chrome, Trusted Web Activity, Digital Asset Links or first-launch internet needed).
+          - Loads instantly from local app assets and works fully offline, including the demo library.
+          - Native splash screen, retry/offline screen and "Open website instead" fallback so it never silently exits.
+          - File picker wired for importing songs, photos and lyrics files.
+          - Features: Reet AI (Most Played, By Year, Moods, Taste), Drive Mode (Old + Sad default), White + Midnight themes, 5-tab layout, 120fps-friendly water scene.
+          - Package: com.reetmusic.app · Version 1.2.0 (3) · Android 7.0+ · signed with the same release key as v1.1.0.
+          - Live PWA (browser): https://padhiyarparesh777-oss.github.io/
+
+          Install: download ReetMusic-v1.2.0.apk and allow installing from this source. Google Play Protect may warn about a sideloaded app — choose Install anyway.
+          NOTES
+          gh release delete v1.2.0 --yes --cleanup-tag || true
+          gh release create v1.2.0 dist/ReetMusic-v1.2.0.apk \
+            --title "Reet Music v1.2.0 — APK" \
+            --notes-file "$RUNNER_TEMP/release-notes.md"

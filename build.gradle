@@ -1,4 +1,4 @@
-// Reet Music — Trusted Web Activity (TWA) wrapper around the hosted PWA.
+// Reet Music — self-contained Android WebView shell bundling the PWA.
 plugins {
     id "com.android.application" version "8.9.3" apply false
 }

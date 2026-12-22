@@ -1,7 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Reet Music</string>
-    <string name="launch_url">https://padhiyarparesh777-oss.github.io/</string>
-    <!-- Fallback Digital Asset Links statement (used by older Chrome versions). -->
-    <string name="asset_statements">[{&quot;relation&quot;:[&quot;delegate_permission/common.handle_all_urls&quot;],&quot;target&quot;:{&quot;namespace&quot;:&quot;web&quot;,&quot;site&quot;:&quot;https://padhiyarparesh777-oss.github.io/&quot;}}]</string>
+    <string name="splash_loading">Opening your music…</string>
+    <string name="choose_file">Choose a file</string>
+    <string name="retry">Try again</string>
+    <string name="open_in_browser">Open website instead</string>
+    <string name="no_file_picker">No file picker available on this device</string>
+    <string name="no_app_to_open_link">No app available to open this link</string>
+    <string name="load_error_title">Reet Music didn\'t load</string>
+    <string name="load_error_message">Something interrupted loading the app screen. Tap Try again — your songs and photos are safe. If it keeps happening, the live website works in your browser too.</string>
+    <string name="webview_unavailable_title">Android System WebView is unavailable</string>
+    <string name="webview_unavailable_message">Reet Music runs inside Android System WebView. Enable or update Android System WebView from the Play Store or your app store, then open Reet Music again. You can open the live website in your browser in the meantime.</string>
 </resources>

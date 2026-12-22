@@ -1,10 +1,9 @@
-# Keep this file so the Gradle project stays self-contained.
-# The keystore itself is NEVER stored here — it lives only in GitHub Actions
-# secrets (REET_KEYSTORE_BASE64) and in the owner's private backup.
+# Private signing material — NEVER commit
 *.jks
 *.keystore
 .storepass
 local.properties
+# Build output
 .gradle/
 build/
 app/build/
@@ -12,3 +11,5 @@ app/build/
 *.iml
 captures/
 dist/
+# Generated at build time from the Reet Music PWA
+app/src/main/assets/www/

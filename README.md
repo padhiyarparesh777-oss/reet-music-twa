@@ -1,36 +1,27 @@
-# Reet Music — TWA (Android APK)
+# Reet Music — Android APK
 
-A tiny Trusted Web Activity shell that installs **Reet Music** as an Android app.
-All the music features live in the PWA hosted at:
+A self-contained Android WebView shell that bundles the full **Reet Music** PWA inside the APK (`assets/www`), cloned at build time from:
 
 **https://padhiyarparesh777-oss.github.io/**
 
 - Package: `com.reetmusic.app`
-- Version: `1.1.0` (`versionCode 2`)
+- Version: `1.2.0` (`versionCode 3`)
 - Min Android: 7.0 (API 24) · compileSdk 36 · targetSdk 34
-- Build: AGP 8.9.3 · Gradle 8.11.1 · JDK 17
-- Launcher: `com.google.androidbrowserhelper.trusted.LauncherActivity` (Android Browser Helper 2.8.0)
-- Display: sticky immersive (edge-to-edge water scene), portrait
-- Fallback: Custom Tab on the default browser if a TWA-capable browser is unavailable
-- Offline: the PWA service worker (`reet-v1.1.0`) caches the shell, so after the first launch the app opens offline; imported songs/photos live in on-device storage (IndexedDB).
+- Build: AGP 8.9.3 · Gradle 8.11.1 · JDK 17 (zero external Android dependencies)
+- Host: `com.reetmusic.app.MainActivity` serving bundled assets from `https://appassets.androidplatform.net/index.html`
+- Display: portrait, dark system bars (`#04080e`), native splash screen and retry/offline fallback overlay
+- Offline: loads completely offline on first launch (including the demo library); imported songs, photos and playlists live in on-device storage (IndexedDB).
 
-## Digital Asset Links
+## Releases
 
-`https://padhiyarparesh777-oss.github.io/.well-known/assetlinks.json` lists this
-package with the release signing certificate's SHA-256 fingerprint. Without a
-matching entry Chrome would show the page in a Custom Tab instead of a
-full-screen Trusted Web Activity.
-
-## Download
-
-- Release page: **https://github.com/padhiyarparesh777-oss/reet-music-twa/releases/tag/v1.1.0**
-- Direct APK: **https://github.com/padhiyarparesh777-oss/reet-music-twa/releases/download/v1.1.0/ReetMusic-v1.1.0.apk**
-- SHA-256 of the APK: `73c3efdc408ef1934e5652aaf6e473ac2095d8fdd2359f19a8a268fa4a0150b6`
+- Releases page: **https://github.com/padhiyarparesh777-oss/reet-music-twa/releases**
+- v1.2.0 (latest, self-contained WebView APK): **https://github.com/padhiyarparesh777-oss/reet-music-twa/releases/tag/v1.2.0**
+- v1.1.0 (previous TWA shell fallback): **https://github.com/padhiyarparesh777-oss/reet-music-twa/releases/tag/v1.1.0**
 
 ## Building
 
 The APK is built and signed on GitHub Actions (`.github/workflows/build-apk.yml`).
-No signing material is stored in this repository. The workflow reads:
+No signing material is stored in this repository. The workflow clones `padhiyarparesh777-oss/padhiyarparesh777-oss.github.io` into `app/src/main/assets/www/` (gitignored) and reads:
 
 | Secret | Meaning |
 | --- | --- |
@@ -39,12 +30,11 @@ No signing material is stored in this repository. The workflow reads:
 | `REET_KEY_ALIAS` | key alias (`reetmusic`) |
 | `REET_KEY_PASSWORD` | key password (same as keystore password here) |
 
-Each run publishes `ReetMusic-v1.1.0.apk` to the **Releases** page and uploads it
-as a workflow artifact.
+Each run publishes `ReetMusic-v1.2.0.apk` to the **Releases** page and uploads the APK, `signing-cert.txt` and `apk-sha256.txt` as workflow artifacts.
 
 ## Local build (optional)
 
-With an Android SDK and JDK 17 installed:
+First copy the PWA files into `app/src/main/assets/www/` (excluding `.git`, `.nojekyll`, and `.well-known`), then with an Android SDK and JDK 17 installed:
 
 ```bash
 REET_KEYSTORE_FILE=/secure/reet-music-release.jks \

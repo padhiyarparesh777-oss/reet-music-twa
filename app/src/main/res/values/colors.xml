@@ -5,5 +5,6 @@
     <color name="navigationColor">#04080e</color>
     <color name="navigationColorDark">#04080e</color>
     <color name="splashBackground">#04080e</color>
+    <color name="accent">#5cc8f5</color>
     <color name="ic_launcher_background">#04080e</color>
 </resources>
