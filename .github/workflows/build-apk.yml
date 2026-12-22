@@ -80,9 +80,9 @@ jobs:
             --title "Reet Music v1.1.0 — APK" \
             --notes "Signed release APK of **Reet Music** (Trusted Web Activity wrapper).
 
-- App: Reet Music — water-glass music PWA with on-device Reet AI, Drive Mode and the new White theme
-- Web app: https://padhiyarparesh777-oss.github.io/
-- Package: com.reetmusic.app · Version 1.1.0 (2)
-- Install: download ReetMusic-v1.1.0.apk on your Android phone and allow installing from this source.
-- First launch needs internet so the app shell can load and cache; after that the PWA works offline.
-- Signed with the release key whose SHA-256 is in the build log / signing-cert.txt."
+          - App: Reet Music — water-glass music PWA with on-device Reet AI, Drive Mode and the new White theme
+          - Web app: https://padhiyarparesh777-oss.github.io/
+          - Package: com.reetmusic.app · Version 1.1.0 (2)
+          - Install: download ReetMusic-v1.1.0.apk on your Android phone and allow installing from this source.
+          - First launch needs internet so the app shell can load and cache; after that the app is cached by the service worker.
+          - Signed with the release key whose SHA-256 is in the build log / signing-cert.txt."
