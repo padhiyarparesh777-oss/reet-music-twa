@@ -1,23 +1,33 @@
 package com.reetmusic.app;
 
+import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.ClipData;
+import android.content.ContentResolver;
+import android.content.ContentUris;
 import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.res.AssetFileDescriptor;
 import android.content.res.ColorStateList;
+import android.database.Cursor;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.media.MediaMetadataRetriever;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.MediaStore;
+import android.provider.Settings;
 import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.ConsoleMessage;
+import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
@@ -33,13 +43,20 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Reet Music — self-contained Android shell.
@@ -59,7 +76,12 @@ public class MainActivity extends Activity {
     private static final int BG_COLOR = 0xFF04080E;
     private static final int ACCENT_COLOR = 0xFF5CC8F5;
     private static final int REQ_FILE_CHOOSER = 1001;
+    private static final int REQ_AUDIO_PERMISSION = 1002;
     private static final long SPLASH_TIMEOUT_MS = 9000L;
+    private static final String NATIVE_AUDIO_PREFIX = "/__native/audio/";
+    private static final String NATIVE_ART_PREFIX = "/__native/art/";
+    private static final int SCAN_CHUNK_CHARS = 32000;
+    private static final int ART_CACHE_MAX = 24;
 
     private FrameLayout root;
     private WebView webView;
@@ -68,6 +90,10 @@ public class MainActivity extends Activity {
     private ValueCallback<Uri[]> filePathCallback;
     private boolean pageFinished;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final ExecutorService scanExecutor = Executors.newSingleThreadExecutor();
+    private final AtomicInteger scanSeq = new AtomicInteger(0);
+    private final Map<String, byte[]> artCache = new HashMap<>();
+    private final Object artLock = new Object();
     private final Runnable splashTimeoutRunnable = new Runnable() {
         @Override
         public void run() {
@@ -124,6 +150,7 @@ public class MainActivity extends Activity {
 
             webView.setWebViewClient(new LocalClient());
             webView.setWebChromeClient(new AppChromeClient());
+            webView.addJavascriptInterface(new NativeBridge(), "ReetNative");
             root.addView(webView);
             return true;
         } catch (Throwable t) {
@@ -384,6 +411,624 @@ public class MainActivity extends Activity {
     }
 
     /* ------------------------------------------------------------------ */
+    /* phone music library: permissions, scan bridge, streaming + art     */
+    /* ------------------------------------------------------------------ */
+
+    private static String requiredAudioPermission() {
+        return Build.VERSION.SDK_INT >= 33
+                ? Manifest.permission.READ_MEDIA_AUDIO
+                : Manifest.permission.READ_EXTERNAL_STORAGE;
+    }
+
+    private boolean hasAudioPermission() {
+        try {
+            return checkSelfPermission(requiredAudioPermission()) == PackageManager.PERMISSION_GRANTED;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private void requestAudioPermissionOnUi() {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                if (hasAudioPermission()) {
+                    notifyNativePermission(true, false);
+                    return;
+                }
+                try {
+                    requestPermissions(new String[] { requiredAudioPermission() }, REQ_AUDIO_PERMISSION);
+                } catch (Throwable t) {
+                    Log.w(TAG, "Unable to request audio permission", t);
+                    notifyNativePermission(false, false);
+                }
+            }
+        });
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        if (requestCode == REQ_AUDIO_PERMISSION) {
+            boolean granted = grantResults != null && grantResults.length > 0
+                    && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            boolean permanent = false;
+            if (!granted) {
+                try {
+                    permanent = !shouldShowRequestPermissionRationale(requiredAudioPermission());
+                } catch (Throwable ignored) {
+                    permanent = false;
+                }
+            }
+            notifyNativePermission(granted, permanent);
+            return;
+        }
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+    }
+
+    private void notifyNativePermission(boolean granted, boolean permanent) {
+        callJs("window.__reetNative&&window.__reetNative._permission&&window.__reetNative._permission("
+                + (granted ? "true" : "false") + "," + (permanent ? "true" : "false") + ")");
+    }
+
+    private void callJs(final String script) {
+        mainHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                WebView w = webView;
+                if (w == null) return;
+                try {
+                    w.evaluateJavascript(script, null);
+                } catch (Throwable t) {
+                    Log.w(TAG, "evaluateJavascript failed", t);
+                }
+            }
+        });
+    }
+
+    public final class NativeBridge {
+        @JavascriptInterface
+        public boolean isAvailable() {
+            return true;
+        }
+
+        @JavascriptInterface
+        public boolean hasAudioPermission() {
+            return MainActivity.this.hasAudioPermission();
+        }
+
+        @JavascriptInterface
+        public void requestAudioPermission() {
+            requestAudioPermissionOnUi();
+        }
+
+        @JavascriptInterface
+        public String scanAudio() {
+            final String id = "s" + scanSeq.incrementAndGet() + "-" + System.currentTimeMillis();
+            try {
+                scanExecutor.execute(new Runnable() {
+                    @Override
+                    public void run() {
+                        runAudioScan(id);
+                    }
+                });
+            } catch (Throwable t) {
+                Log.w(TAG, "scan executor rejected", t);
+                callJs("window.__reetNative&&window.__reetNative._scanDone&&window.__reetNative._scanDone("
+                        + JSONObject.quote(id) + ",0," + JSONObject.quote("scan_failed") + ")");
+            }
+            return id;
+        }
+
+        @JavascriptInterface
+        public void openAppSettings() {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                Uri.fromParts("package", getPackageName(), null));
+                        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(intent);
+                    } catch (Throwable t) {
+                        Log.w(TAG, "Unable to open app settings", t);
+                    }
+                }
+            });
+        }
+    }
+
+    private void runAudioScan(String scanId) {
+        JSONArray rows = new JSONArray();
+        String error = null;
+        if (!hasAudioPermission()) {
+            error = "permission";
+        } else {
+            Cursor cursor = null;
+            try {
+                ContentResolver resolver = getContentResolver();
+                Uri collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI;
+                String[] fullProjection = {
+                        MediaStore.Audio.Media._ID,
+                        MediaStore.Audio.Media.DISPLAY_NAME,
+                        MediaStore.Audio.Media.TITLE,
+                        MediaStore.Audio.Media.ARTIST,
+                        MediaStore.Audio.Media.ALBUM,
+                        MediaStore.Audio.Media.ALBUM_ID,
+                        MediaStore.Audio.Media.DURATION,
+                        MediaStore.Audio.Media.SIZE,
+                        MediaStore.Audio.Media.MIME_TYPE,
+                        MediaStore.Audio.Media.DATE_ADDED,
+                        MediaStore.Audio.Media.YEAR,
+                };
+                String[] basicProjection = {
+                        MediaStore.Audio.Media._ID,
+                        MediaStore.Audio.Media.DISPLAY_NAME,
+                        MediaStore.Audio.Media.TITLE,
+                        MediaStore.Audio.Media.ARTIST,
+                        MediaStore.Audio.Media.ALBUM,
+                        MediaStore.Audio.Media.DURATION,
+                        MediaStore.Audio.Media.SIZE,
+                        MediaStore.Audio.Media.MIME_TYPE,
+                        MediaStore.Audio.Media.DATE_ADDED,
+                };
+                String selection = MediaStore.Audio.Media.IS_MUSIC + " != 0 AND "
+                        + MediaStore.Audio.Media.DURATION + " >= 1000 AND "
+                        + MediaStore.Audio.Media.SIZE + " > 0";
+                String order = MediaStore.Audio.Media.DATE_ADDED + " ASC";
+                try {
+                    cursor = resolver.query(collection, fullProjection, selection, null, order);
+                } catch (SecurityException denied) {
+                    throw denied;
+                } catch (RuntimeException schemaIssue) {
+                    Log.w(TAG, "Full MediaStore projection unavailable, retrying basic", schemaIssue);
+                    cursor = resolver.query(collection, basicProjection, selection, null, order);
+                }
+                if (cursor != null) {
+                    int idIdx = cursor.getColumnIndex(MediaStore.Audio.Media._ID);
+                    int nameIdx = cursor.getColumnIndex(MediaStore.Audio.Media.DISPLAY_NAME);
+                    int titleIdx = cursor.getColumnIndex(MediaStore.Audio.Media.TITLE);
+                    int artistIdx = cursor.getColumnIndex(MediaStore.Audio.Media.ARTIST);
+                    int albumIdx = cursor.getColumnIndex(MediaStore.Audio.Media.ALBUM);
+                    int albumIdIdx = cursor.getColumnIndex(MediaStore.Audio.Media.ALBUM_ID);
+                    int durationIdx = cursor.getColumnIndex(MediaStore.Audio.Media.DURATION);
+                    int sizeIdx = cursor.getColumnIndex(MediaStore.Audio.Media.SIZE);
+                    int mimeIdx = cursor.getColumnIndex(MediaStore.Audio.Media.MIME_TYPE);
+                    int dateIdx = cursor.getColumnIndex(MediaStore.Audio.Media.DATE_ADDED);
+                    int yearIdx = cursor.getColumnIndex(MediaStore.Audio.Media.YEAR);
+                    while (cursor.moveToNext()) {
+                        long mediaId = cursorLong(cursor, idIdx);
+                        long size = cursorLong(cursor, sizeIdx);
+                        long duration = cursorLong(cursor, durationIdx);
+                        if (mediaId <= 0 || size <= 0 || duration < 1000) continue;
+                        try {
+                            JSONObject o = new JSONObject();
+                            o.put("mediaId", String.valueOf(mediaId));
+                            o.put("fileName", cursorString(cursor, nameIdx));
+                            o.put("title", cursorString(cursor, titleIdx));
+                            o.put("artist", cursorString(cursor, artistIdx));
+                            o.put("album", cursorString(cursor, albumIdx));
+                            long albumId = cursorLong(cursor, albumIdIdx);
+                            o.put("albumId", albumId > 0 ? String.valueOf(albumId) : "");
+                            o.put("duration", duration);
+                            o.put("size", size);
+                            o.put("mime", cursorString(cursor, mimeIdx));
+                            o.put("dateAdded", cursorLong(cursor, dateIdx));
+                            long year = cursorLong(cursor, yearIdx);
+                            o.put("year", year > 1800 && year < 2200 ? year : 0);
+                            rows.put(o);
+                        } catch (Throwable rowError) {
+                            Log.w(TAG, "Skipping unreadable media row", rowError);
+                        }
+                    }
+                }
+            } catch (SecurityException denied) {
+                error = "permission";
+            } catch (Throwable t) {
+                Log.e(TAG, "MediaStore scan failed", t);
+                error = "scan_failed";
+            } finally {
+                if (cursor != null) {
+                    try {
+                        cursor.close();
+                    } catch (Throwable ignored) {
+                        // nothing to do
+                    }
+                }
+            }
+        }
+
+        if (error != null) {
+            callJs("window.__reetNative&&window.__reetNative._scanDone&&window.__reetNative._scanDone("
+                    + JSONObject.quote(scanId) + ",0," + JSONObject.quote(error) + ")");
+            return;
+        }
+        String json = rows.toString();
+        for (int start = 0; start < json.length(); start += SCAN_CHUNK_CHARS) {
+            String chunk = json.substring(start, Math.min(json.length(), start + SCAN_CHUNK_CHARS));
+            callJs("window.__reetNative&&window.__reetNative._scanChunk&&window.__reetNative._scanChunk("
+                    + JSONObject.quote(scanId) + "," + JSONObject.quote(chunk) + ")");
+        }
+        callJs("window.__reetNative&&window.__reetNative._scanDone&&window.__reetNative._scanDone("
+                + JSONObject.quote(scanId) + "," + rows.length() + ",null)");
+    }
+
+    private static String cursorString(Cursor cursor, int index) {
+        if (cursor == null || index < 0) return "";
+        try {
+            if (cursor.isNull(index)) return "";
+            String value = cursor.getString(index);
+            if (value == null || "<unknown>".equalsIgnoreCase(value)) return "";
+            return value;
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    private static long cursorLong(Cursor cursor, int index) {
+        if (cursor == null || index < 0) return 0L;
+        try {
+            if (cursor.isNull(index)) return 0L;
+            return cursor.getLong(index);
+        } catch (Throwable t) {
+            try {
+                String value = cursor.getString(index);
+                return value != null ? Long.parseLong(value.trim()) : 0L;
+            } catch (Throwable ignored) {
+                return 0L;
+            }
+        }
+    }
+
+    private static boolean isValidDigits(String value) {
+        if (value == null || value.isEmpty()) return false;
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c < '0' || c > '9') return false;
+        }
+        return true;
+    }
+
+    private Uri audioContentUri(long mediaId) {
+        return ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, mediaId);
+    }
+
+    private String queryAudioMime(long mediaId) {
+        Cursor cursor = null;
+        try {
+            cursor = getContentResolver().query(audioContentUri(mediaId),
+                    new String[] { MediaStore.Audio.Media.MIME_TYPE }, null, null, null);
+            if (cursor != null && cursor.moveToFirst() && !cursor.isNull(0)) {
+                String mime = cursor.getString(0);
+                if (mime != null && !mime.trim().isEmpty()) return mime.trim();
+            }
+        } catch (Throwable ignored) {
+            // fall through to a safe default
+        } finally {
+            if (cursor != null) {
+                try {
+                    cursor.close();
+                } catch (Throwable ignored) {
+                    // nothing to do
+                }
+            }
+        }
+        return "audio/mpeg";
+    }
+
+    private static String headerIgnoreCase(Map<String, String> headers, String name) {
+        if (headers == null || name == null) return null;
+        for (Map.Entry<String, String> entry : headers.entrySet()) {
+            if (entry.getKey() != null && entry.getKey().equalsIgnoreCase(name)) {
+                return entry.getValue();
+            }
+        }
+        return null;
+    }
+
+    /** Returns null when no Range header was sent, {-1,-1} when it is unsatisfiable. */
+    private static long[] parseRangeHeader(String header, long total) {
+        if (header == null) return null;
+        String value = header.trim();
+        if (!value.toLowerCase(Locale.ROOT).startsWith("bytes=")) return new long[] { -1L, -1L };
+        String spec = value.substring(6);
+        int comma = spec.indexOf(',');
+        if (comma >= 0) spec = spec.substring(0, comma);
+        spec = spec.trim();
+        int dash = spec.indexOf('-');
+        if (dash < 0) return new long[] { -1L, -1L };
+        String left = spec.substring(0, dash).trim();
+        String right = spec.substring(dash + 1).trim();
+        try {
+            long start;
+            long end;
+            if (left.isEmpty()) {
+                long suffix = Long.parseLong(right);
+                if (suffix <= 0) return new long[] { -1L, -1L };
+                start = Math.max(0L, total - suffix);
+                end = total - 1L;
+            } else {
+                start = Long.parseLong(left);
+                end = right.isEmpty() ? total - 1L : Long.parseLong(right);
+            }
+            if (start < 0 || start >= total) return new long[] { -1L, -1L };
+            if (end >= total) end = total - 1L;
+            if (end < start) return new long[] { -1L, -1L };
+            return new long[] { start, end };
+        } catch (NumberFormatException e) {
+            return new long[] { -1L, -1L };
+        }
+    }
+
+    private static boolean skipFully(InputStream in, long bytes) throws IOException {
+        long remaining = bytes;
+        while (remaining > 0) {
+            long skipped = in.skip(remaining);
+            if (skipped <= 0) {
+                if (in.read() < 0) return false;
+                skipped = 1;
+            }
+            remaining -= skipped;
+        }
+        return true;
+    }
+
+    private static void closeQuietly(AssetFileDescriptor afd) {
+        if (afd == null) return;
+        try {
+            afd.close();
+        } catch (Throwable ignored) {
+            // nothing to do
+        }
+    }
+
+    private static final class BoundedInputStream extends InputStream {
+        private final InputStream in;
+        private long remaining;
+
+        BoundedInputStream(InputStream in, long length) {
+            this.in = in;
+            this.remaining = length;
+        }
+
+        @Override
+        public int read() throws IOException {
+            if (remaining <= 0) return -1;
+            int b = in.read();
+            if (b >= 0) remaining--;
+            return b;
+        }
+
+        @Override
+        public int read(byte[] buffer, int offset, int length) throws IOException {
+            if (remaining <= 0) return -1;
+            if (length <= 0) return 0;
+            int allowed = (int) Math.min((long) length, remaining);
+            int read = in.read(buffer, offset, allowed);
+            if (read > 0) remaining -= read;
+            return read;
+        }
+
+        @Override
+        public long skip(long n) throws IOException {
+            if (n <= 0 || remaining <= 0) return 0;
+            long skipped = in.skip(Math.min(n, remaining));
+            if (skipped > 0) remaining -= skipped;
+            return skipped;
+        }
+
+        @Override
+        public void close() throws IOException {
+            // AssetFileDescriptor.createInputStream() owns and closes the underlying descriptor.
+            in.close();
+        }
+    }
+
+    private WebResourceResponse serveNativeAudio(String idPart, Map<String, String> requestHeaders) {
+        String clean = idPart != null ? idPart.trim() : "";
+        int slash = clean.indexOf('/');
+        if (slash >= 0) clean = clean.substring(0, slash);
+        if (!isValidDigits(clean)) return textResponse(404, "Not Found", "Not found");
+        final long mediaId;
+        try {
+            mediaId = Long.parseLong(clean);
+        } catch (NumberFormatException e) {
+            return textResponse(404, "Not Found", "Not found");
+        }
+        if (mediaId <= 0) return textResponse(404, "Not Found", "Not found");
+
+        AssetFileDescriptor afd = null;
+        InputStream source = null;
+        boolean handedOff = false;
+        try {
+            ContentResolver resolver = getContentResolver();
+            afd = resolver.openAssetFileDescriptor(audioContentUri(mediaId), "r");
+            if (afd == null) return textResponse(404, "Not Found", "Not found");
+            long total = afd.getLength();
+            if (total < 0 && afd.getParcelFileDescriptor() != null) {
+                total = afd.getParcelFileDescriptor().getStatSize();
+            }
+            if (total <= 0) {
+                closeQuietly(afd);
+                return textResponse(404, "Not Found", "Not found");
+            }
+
+            String rangeHeader = headerIgnoreCase(requestHeaders, "Range");
+            long[] range = parseRangeHeader(rangeHeader, total);
+            if (range != null && range[0] < 0) {
+                closeQuietly(afd);
+                Map<String, String> headers = new HashMap<>();
+                headers.put("Content-Range", "bytes */" + total);
+                headers.put("Accept-Ranges", "bytes");
+                headers.put("Content-Length", "0");
+                headers.put("Cache-Control", "no-store");
+                return new WebResourceResponse("text/plain", "utf-8", 416, "Range Not Satisfiable",
+                        headers, new ByteArrayInputStream(new byte[0]));
+            }
+
+            long start = range != null ? range[0] : 0L;
+            long end = range != null ? range[1] : total - 1L;
+            int status = range != null ? 206 : 200;
+            long length = end - start + 1L;
+            // createInputStream() starts at afd.getStartOffset() and owns/closes the descriptor.
+            source = afd.createInputStream();
+            afd = null;
+            if (start > 0 && !skipFully(source, start)) {
+                try {
+                    source.close();
+                } catch (Throwable ignored) {
+                    // nothing to do
+                }
+                return textResponse(404, "Not Found", "Not found");
+            }
+            String mime = queryAudioMime(mediaId);
+            Map<String, String> headers = new HashMap<>();
+            headers.put("Content-Type", mime);
+            headers.put("Accept-Ranges", "bytes");
+            headers.put("Content-Length", String.valueOf(length));
+            if (status == 206) {
+                headers.put("Content-Range", "bytes " + start + "-" + end + "/" + total);
+            }
+            headers.put("Cache-Control", "no-store");
+            headers.put("X-Content-Type-Options", "nosniff");
+            InputStream body = new BoundedInputStream(source, length);
+            handedOff = true;
+            return new WebResourceResponse(mime, null, status,
+                    status == 206 ? "Partial Content" : "OK", headers, body);
+        } catch (Throwable t) {
+            if (!handedOff) {
+                if (source != null) {
+                    try {
+                        source.close();
+                    } catch (Throwable ignored) {
+                        // nothing to do
+                    }
+                }
+                closeQuietly(afd);
+            }
+            Log.w(TAG, "Unable to stream audio " + mediaId, t);
+            return textResponse(404, "Not Found", "Not found");
+        }
+    }
+
+    private static byte[] readLimited(InputStream in, int maxBytes) throws IOException {
+        try (InputStream stream = in; ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            byte[] buffer = new byte[8192];
+            int total = 0;
+            int read;
+            while ((read = stream.read(buffer)) >= 0) {
+                if (read == 0) continue;
+                int allowed = Math.min(read, maxBytes - total);
+                if (allowed > 0) out.write(buffer, 0, allowed);
+                total += allowed;
+                if (total >= maxBytes) break;
+            }
+            return out.toByteArray();
+        }
+    }
+
+    private long findMediaIdForAlbum(String albumId) {
+        Cursor cursor = null;
+        try {
+            cursor = getContentResolver().query(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                    new String[] { MediaStore.Audio.Media._ID },
+                    MediaStore.Audio.Media.ALBUM_ID + " = ?",
+                    new String[] { albumId }, null);
+            if (cursor != null && cursor.moveToFirst()) return cursor.getLong(0);
+        } catch (Throwable ignored) {
+            // album id may not be queryable on this device
+        } finally {
+            if (cursor != null) {
+                try {
+                    cursor.close();
+                } catch (Throwable ignored) {
+                    // nothing to do
+                }
+            }
+        }
+        return 0L;
+    }
+
+    private byte[] embeddedArt(long mediaId) {
+        if (mediaId <= 0) return null;
+        MediaMetadataRetriever mmr = new MediaMetadataRetriever();
+        try {
+            mmr.setDataSource(MainActivity.this, audioContentUri(mediaId));
+            byte[] picture = mmr.getEmbeddedPicture();
+            if (picture != null && picture.length > 0 && picture.length <= 4 * 1024 * 1024) {
+                return picture;
+            }
+        } catch (Throwable ignored) {
+            // no embedded art or unreadable file
+        } finally {
+            try {
+                mmr.release();
+            } catch (Throwable ignored) {
+                // nothing to do
+            }
+        }
+        return null;
+    }
+
+    private byte[] loadNativeArt(char kind, String idPart) {
+        if (kind == 'a') {
+            try {
+                Uri albumUri = ContentUris.withAppendedId(
+                        Uri.parse("content://media/external/audio/albumart"), Long.parseLong(idPart));
+                InputStream in = getContentResolver().openInputStream(albumUri);
+                if (in != null) {
+                    byte[] data = readLimited(in, 2 * 1024 * 1024);
+                    if (data.length > 0) return data;
+                }
+            } catch (Throwable ignored) {
+                // fall back to embedded art from a song in this album
+            }
+            long mediaId = findMediaIdForAlbum(idPart);
+            return embeddedArt(mediaId);
+        }
+        return embeddedArt(Long.parseLong(idPart));
+    }
+
+    private static String imageMime(byte[] data) {
+        if (data == null || data.length < 4) return "image/jpeg";
+        int b0 = data[0] & 0xFF;
+        int b1 = data[1] & 0xFF;
+        int b2 = data[2] & 0xFF;
+        int b3 = data[3] & 0xFF;
+        if (b0 == 0x89 && b1 == 0x50 && b2 == 0x4E && b3 == 0x47) return "image/png";
+        if (b0 == 0x52 && b1 == 0x49 && b2 == 0x46 && b3 == 0x46) return "image/webp";
+        if (b0 == 0x47 && b1 == 0x49 && b2 == 0x46) return "image/gif";
+        return "image/jpeg";
+    }
+
+    private WebResourceResponse serveNativeArt(String keyPart) {
+        String key = keyPart != null ? keyPart.trim() : "";
+        if (key.length() < 2) return textResponse(404, "Not Found", "Not found");
+        char kind = key.charAt(0);
+        String idPart = key.substring(1);
+        if ((kind != 'a' && kind != 'm') || !isValidDigits(idPart)) {
+            return textResponse(404, "Not Found", "Not found");
+        }
+        byte[] data;
+        synchronized (artLock) {
+            data = artCache.get(key);
+        }
+        if (data == null) {
+            data = loadNativeArt(kind, idPart);
+            if (data == null) data = new byte[0];
+            synchronized (artLock) {
+                if (artCache.size() >= ART_CACHE_MAX) artCache.clear();
+                artCache.put(key, data);
+            }
+        }
+        if (data.length == 0) return textResponse(404, "Not Found", "Not found");
+        String mime = imageMime(data);
+        Map<String, String> headers = new HashMap<>();
+        headers.put("Cache-Control", "private, max-age=86400");
+        headers.put("X-Content-Type-Options", "nosniff");
+        return new WebResourceResponse(mime, null, 200, "OK", headers, new ByteArrayInputStream(data));
+    }
+
+    /* ------------------------------------------------------------------ */
     /* WebView clients                                                    */
     /* ------------------------------------------------------------------ */
 
@@ -392,7 +1037,17 @@ public class MainActivity extends Activity {
         public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
             Uri uri = request != null ? request.getUrl() : null;
             if (uri != null && "https".equals(uri.getScheme()) && APP_HOST.equals(uri.getHost())) {
-                return serveAsset(uri.getPath());
+                String path = uri.getPath();
+                if (path != null) {
+                    if (path.startsWith(NATIVE_AUDIO_PREFIX)) {
+                        return serveNativeAudio(path.substring(NATIVE_AUDIO_PREFIX.length()),
+                                request.getRequestHeaders());
+                    }
+                    if (path.startsWith(NATIVE_ART_PREFIX)) {
+                        return serveNativeArt(path.substring(NATIVE_ART_PREFIX.length()));
+                    }
+                }
+                return serveAsset(path);
             }
             return null;
         }
@@ -412,6 +1067,7 @@ public class MainActivity extends Activity {
         public void onPageFinished(WebView view, String url) {
             pageFinished = true;
             if (errorView == null) revealApp();
+            callJs("window.__reetNative&&window.__reetNative._ready&&window.__reetNative._ready()");
         }
 
         @Override
@@ -574,6 +1230,19 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        if (webView != null && pageFinished) {
+            mainHandler.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    callJs("window.__reetNative&&window.__reetNative._resume&&window.__reetNative._resume()");
+                }
+            }, 200L);
+        }
+    }
+
+    @Override
     @SuppressWarnings("deprecation")
     public void onBackPressed() {
         if (webView != null && webView.canGoBack()) {
@@ -586,6 +1255,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         mainHandler.removeCallbacksAndMessages(null);
+        scanExecutor.shutdownNow();
         if (filePathCallback != null) {
             filePathCallback.onReceiveValue(null);
             filePathCallback = null;

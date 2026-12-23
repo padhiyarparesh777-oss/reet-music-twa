@@ -5,18 +5,20 @@ A self-contained Android WebView shell that bundles the full **Reet Music** PWA 
 **https://padhiyarparesh777-oss.github.io/**
 
 - Package: `com.reetmusic.app`
-- Version: `1.2.0` (`versionCode 3`)
+- Version: `1.3.0` (`versionCode 4`)
 - Min Android: 7.0 (API 24) · compileSdk 36 · targetSdk 34
 - Build: AGP 8.9.3 · Gradle 8.11.1 · JDK 17 (zero external Android dependencies)
 - Host: `com.reetmusic.app.MainActivity` serving bundled assets from `https://appassets.androidplatform.net/index.html`
 - Display: portrait, dark system bars (`#04080e`), native splash screen and retry/offline fallback overlay
 - Offline: loads completely offline on first launch (including the demo library); imported songs, photos and playlists live in on-device storage (IndexedDB).
+- Phone songs: auto-imports the device library via `READ_MEDIA_AUDIO` (Android 13+) / `READ_EXTERNAL_STORAGE` (Android 7–12) and streams audio + album art through `https://appassets.androidplatform.net/__native/...` with HTTP Range support — files are never copied.
+- Reet AI: on-device sections plus optional online search (Apple Music previews, Wikipedia, free AI answer) when the user asks; can be turned off in Settings.
 
 ## Releases
 
 - Releases page: **https://github.com/padhiyarparesh777-oss/reet-music-twa/releases**
-- v1.2.0 (latest, self-contained WebView APK with bundled PWA + performance fixes): **https://github.com/padhiyarparesh777-oss/reet-music-twa/releases/tag/v1.2.0**
-- v1.1.0 was a thin TWA shell that closed on launch and has been removed; v1.2.0 replaces it and installs as an update with the same signing key.
+- v1.3.0 (latest, automatic phone song import + streaming, online Reet AI, same fast frosted UI): **https://github.com/padhiyarparesh777-oss/reet-music-twa/releases/tag/v1.3.0**
+- v1.2.0 was the self-contained WebView APK with bundled PWA + performance fixes; v1.3.0 installs as an update over it (same signing key and package).
 
 ## Building
 
@@ -30,7 +32,7 @@ No signing material is stored in this repository. The workflow clones `padhiyarp
 | `REET_KEY_ALIAS` | key alias (`reetmusic`) |
 | `REET_KEY_PASSWORD` | key password (same as keystore password here) |
 
-Each run publishes `ReetMusic-v1.2.0.apk` to the **Releases** page and uploads the APK, `signing-cert.txt` and `apk-sha256.txt` as workflow artifacts.
+Each run publishes `ReetMusic-v1.3.0.apk` to the **Releases** page and uploads the APK, `signing-cert.txt` and `apk-sha256.txt` as workflow artifacts.
 
 ## Local build (optional)
 

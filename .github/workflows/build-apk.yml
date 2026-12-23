@@ -50,6 +50,8 @@ jobs:
           test -f "$RUNNER_TEMP/pwa/index.html"
           test -f "$RUNNER_TEMP/pwa/js/app.js"
           test -f "$RUNNER_TEMP/pwa/js/ai.js"
+          test -f "$RUNNER_TEMP/pwa/js/native.js"
+          test -f "$RUNNER_TEMP/pwa/js/online.js"
           test -f "$RUNNER_TEMP/pwa/css/theme-white.css"
           mkdir -p app/src/main/assets/www
           cp -R "$RUNNER_TEMP/pwa/." app/src/main/assets/www/
@@ -76,25 +78,27 @@ jobs:
       - name: Verify signature, bundled assets and collect APK
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/release/app-release.apk dist/ReetMusic-v1.2.0.apk
+          cp app/build/outputs/apk/release/app-release.apk dist/ReetMusic-v1.3.0.apk
           APKSIGNER="$(ls -1 "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)"
-          "$APKSIGNER" verify --print-certs dist/ReetMusic-v1.2.0.apk | tee signing-cert.txt
-          unzip -l dist/ReetMusic-v1.2.0.apk > apk-contents.txt
+          "$APKSIGNER" verify --print-certs dist/ReetMusic-v1.3.0.apk | tee signing-cert.txt
+          unzip -l dist/ReetMusic-v1.3.0.apk > apk-contents.txt
           grep -q "assets/www/index.html" apk-contents.txt
           grep -q "assets/www/js/app.js" apk-contents.txt
           grep -q "assets/www/js/ai.js" apk-contents.txt
+          grep -q "assets/www/js/native.js" apk-contents.txt
+          grep -q "assets/www/js/online.js" apk-contents.txt
           grep -q "assets/www/css/theme-white.css" apk-contents.txt
           grep -q "assets/www/assets/demo/demo.json" apk-contents.txt
           grep -q "classes.dex" apk-contents.txt
-          ls -lh dist/ReetMusic-v1.2.0.apk
-          sha256sum dist/ReetMusic-v1.2.0.apk | tee apk-sha256.txt
+          ls -lh dist/ReetMusic-v1.3.0.apk
+          sha256sum dist/ReetMusic-v1.3.0.apk | tee apk-sha256.txt
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v7
         with:
-          name: ReetMusic-v1.2.0-apk
+          name: ReetMusic-v1.3.0-apk
           path: |
-            dist/ReetMusic-v1.2.0.apk
+            dist/ReetMusic-v1.3.0.apk
             signing-cert.txt
             apk-sha256.txt
           if-no-files-found: error
@@ -104,19 +108,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cat > "$RUNNER_TEMP/release-notes.md" <<'NOTES'
-          Self-contained **Reet Music** Android app — v1.2.0.
+          Self-contained **Reet Music** Android app — v1.3.0.
 
-          - Fixes the v1.1.0 TWA shell closing right after launch: the app is now a native WebView shell with the **entire PWA bundled inside the APK** (no Chrome, Trusted Web Activity, Digital Asset Links or first-launch internet needed).
-          - Loads instantly from local app assets and works fully offline, including the demo library.
-          - Native splash screen, retry/offline screen and "Open website instead" fallback so it never silently exits.
-          - File picker wired for importing songs, photos and lyrics files.
-          - Features: Reet AI (Most Played, By Year, Moods, Taste), Drive Mode (Old + Sad default), White + Midnight themes, 5-tab layout, 120fps-friendly water scene.
-          - Package: com.reetmusic.app · Version 1.2.0 (3) · Android 7.0+ · signed with the same release key as v1.1.0.
+          - **Automatic phone song import**: on first launch the app asks for music access (READ_MEDIA_AUDIO on Android 13+, storage on older versions), scans MediaStore and imports every song automatically — no file picker needed. Songs stream straight from your phone library with seek/Range support, so nothing is copied and storage stays free.
+          - **Auto-sync**: new songs are picked up on launch/resume and from the Sync button in Library/Settings. Removed songs are pruned; songs you remove in Reet Music are remembered as ignored (restorable in Settings) and your original files are never touched.
+          - **Reet AI is now online too**: the new Ask Reet AI card searches Apple Music (songs + 30-second previews), Wikipedia and a free AI service for answers in English or Hinglish, while local library matches, Drive Mode, Most Played, By Year, Moods and Taste stay private and work offline. Online search can be switched off in Settings.
+          - Keeps the v1.2.0 fast frosted UI, White + Midnight themes, 4 accents, 3 glass/water levels, 5 tabs, 50+ local photo rotation and smooth water scene.
+          - Package: com.reetmusic.app · Version 1.3.0 (4) · Android 7.0+ · signed with the same release key as v1.1.0/v1.2.0.
           - Live PWA (browser): https://padhiyarparesh777-oss.github.io/
 
-          Install: download ReetMusic-v1.2.0.apk and allow installing from this source. Google Play Protect may warn about a sideloaded app — choose Install anyway.
+          Install: download ReetMusic-v1.3.0.apk and allow installing from this source. Google Play Protect may warn about a sideloaded app — choose Install anyway.
           NOTES
-          gh release delete v1.2.0 --yes --cleanup-tag || true
-          gh release create v1.2.0 dist/ReetMusic-v1.2.0.apk \
-            --title "Reet Music v1.2.0 — APK" \
+          gh release delete v1.3.0 --yes --cleanup-tag || true
+          gh release create v1.3.0 dist/ReetMusic-v1.3.0.apk \
+            --title "Reet Music v1.3.0 — APK" \
             --notes-file "$RUNNER_TEMP/release-notes.md"
