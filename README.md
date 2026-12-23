@@ -15,8 +15,8 @@ A self-contained Android WebView shell that bundles the full **Reet Music** PWA 
 ## Releases
 
 - Releases page: **https://github.com/padhiyarparesh777-oss/reet-music-twa/releases**
-- v1.2.0 (latest, self-contained WebView APK): **https://github.com/padhiyarparesh777-oss/reet-music-twa/releases/tag/v1.2.0**
-- v1.1.0 (previous TWA shell fallback): **https://github.com/padhiyarparesh777-oss/reet-music-twa/releases/tag/v1.1.0**
+- v1.2.0 (latest, self-contained WebView APK with bundled PWA + performance fixes): **https://github.com/padhiyarparesh777-oss/reet-music-twa/releases/tag/v1.2.0**
+- v1.1.0 was a thin TWA shell that closed on launch and has been removed; v1.2.0 replaces it and installs as an update with the same signing key.
 
 ## Building
 
